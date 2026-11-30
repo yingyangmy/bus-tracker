@@ -6,7 +6,7 @@ Built from live GPS data. Times are Malaysia time and can lag the real departure
 
 ### Weekday (24 days of data)
 
-Typical departures: 07:01 (23/24 days), 07:31 (22/24 days), 08:00 (22/24 days), 08:09 (16/24 days), 08:31 (22/24 days), 09:01 (22/24 days), 09:40 (21/24 days), 09:48 (10/24 days), 10:20 (22/24 days), 11:01 (17/24 days), 11:40 (19/24 days), 12:21 (16/24 days), 13:00 (19/24 days), 13:40 (20/24 days), 14:20 (17/24 days), 14:30 (12/24 days), 15:00 (19/24 days), 15:31 (18/24 days), 16:31 (18/24 days), 17:01 (16/24 days), 17:31 (17/24 days), 17:46 (14/24 days), 18:01 (16/24 days), 18:13 (11/24 days), 18:41 (17/24 days), 18:54 (12/24 days), 19:20 (18/24 days), 19:32 (15/24 days), 20:00 (20/24 days)
+Typical departures: 07:01 (23/24 days), 07:31 (22/24 days), 08:00 (22/24 days), 08:09 (16/24 days), 08:31 (22/24 days), 09:01 (22/24 days), 09:40 (21/24 days), 09:48 (10/24 days), 10:20 (22/24 days), 11:01 (17/24 days), 11:40 (19/24 days), 12:21 (16/24 days), 13:00 (19/24 days), 13:40 (20/24 days), 14:20 (17/24 days), 14:30 (12/24 days), 15:00 (19/24 days), 15:31 (18/24 days), 16:31 (18/24 days), 17:01 (16/24 days), 17:31 (17/24 days), 17:46 (14/24 days), 18:01 (16/24 days), 18:13 (11/24 days), 18:41 (17/24 days), 18:54 (12/24 days), 19:20 (18/24 days), 19:32 (15/24 days), 20:00 (21/24 days)
 
 | Hour | Buses per day | Typical gap |
 |---|---|---|
