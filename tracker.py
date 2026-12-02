@@ -55,16 +55,21 @@ def dist(lat1, lon1, lat2, lon2):
 
 def resolve(w):
     """Turn a watches.json entry into a route id, trip ids and stop coordinates."""
-    cat, want = w["cat"], w["route"].lower()
-    routes = list(rows(cat, "routes.txt"))
-    # The route number (e.g. T821) may sit in route_short_name, route_long_name or route_id.
-    hit = [r for r in routes if want in ([r["route_id"].lower()] + norm(r.get("route_short_name") or "")
-                                         + norm(r.get("route_long_name") or ""))]
-    if not hit:
-        listing = ["%s | %s | %s" % (r["route_id"], r.get("route_short_name") or "", r.get("route_long_name") or "")
-                   for r in routes[:60]]
-        raise SystemExit("Route %r was not found in %s (%d routes there). First routes, as id | short name | long name:\n%s"
-                         % (w["route"], cat, len(routes), "\n".join(listing)))
+    want = w["route"].lower()
+    cats = ["rapid-bus-kl", "rapid-bus-mrtfeeder"] if w["cat"] == "auto" else [w["cat"]]
+    listing = []
+    for cat in cats:
+        routes = list(rows(cat, "routes.txt"))
+        # The route number (e.g. T780) may sit in route_short_name, route_long_name or route_id.
+        hit = [r for r in routes if want in ([r["route_id"].lower()] + norm(r.get("route_short_name") or "")
+                                             + norm(r.get("route_long_name") or ""))]
+        if hit:
+            break
+        listing.append("-- %s (%d routes), first 30 as id | short name | long name:" % (cat, len(routes)))
+        listing += ["%s | %s | %s" % (r["route_id"], r.get("route_short_name") or "", r.get("route_long_name") or "")
+                    for r in routes[:30]]
+    else:
+        raise SystemExit("Route %r was not found. Categories searched:\n%s" % (w["route"], "\n".join(listing)))
     rid = hit[0]["route_id"]
     trips = {r["trip_id"] for r in rows(cat, "trips.txt") if r["route_id"] == rid}
     order, seen = [], set()
@@ -74,15 +79,19 @@ def resolve(w):
             order.append(r["stop_id"])
     info = {r["stop_id"]: r for r in rows(cat, "stops.txt") if r["stop_id"] in seen}
     stops = [info[i] for i in order if i in info]
-    words = norm(w["stop"])
-    cand = [s for s in stops if all(x in norm(s["stop_name"]) for x in words)]
+    if w.get("stop_id"):  # optional exact choice, e.g. "stop_id": "1001234"
+        cand = [s for s in stops if s["stop_id"] == str(w["stop_id"])]
+    else:
+        words = norm(w["stop"])
+        cand = [s for s in stops if all(x in norm(s["stop_name"] + " " + (s.get("stop_code") or "")) for x in words)]
     if not cand:
-        raise SystemExit("No stop matching %r on route %s. Stops on this route: %s"
-                         % (w["stop"], w["route"], [s["stop_name"] for s in stops]))
+        raise SystemExit("No stop matching %r on route %s. Stops on this route, as name [id]: %s"
+                         % (w.get("stop_id") or w["stop"], w["route"], ["%s [%s]" % (s["stop_name"], s["stop_id"]) for s in stops]))
     s = cand[0]
     return {"name": w.get("name") or "%s - %s" % (w["route"], s["stop_name"]), "cat": cat, "rid": rid,
-            "trips": trips, "stop": s["stop_name"], "lat": float(s["stop_lat"]), "lon": float(s["stop_lon"]),
-            "radius": float(w.get("radius", 60)), "cands": [x["stop_name"] for x in cand], "n": len(stops)}
+            "trips": trips, "stop": s["stop_name"], "stop_id": s["stop_id"], "lat": float(s["stop_lat"]),
+            "lon": float(s["stop_lon"]), "radius": float(w.get("radius", 60)),
+            "cands": ["%s [%s]" % (x["stop_name"], x["stop_id"]) for x in cand], "n": len(stops)}
 
 
 def fetch(cat):
@@ -101,11 +110,12 @@ def check(ws):
     for w in ws:
         r = resolve(w)
         print("== %s ==" % r["name"])
-        print("Route id %s, %d stops. Watching stop: %s (%.5f, %.5f), radius %d m"
-              % (r["rid"], r["n"], r["stop"], r["lat"], r["lon"], r["radius"]))
+        print("Found in feed category %s. Route id %s, %d stops." % (r["cat"], r["rid"], r["n"]))
+        print("Watching stop: %s [id %s] (%.5f, %.5f), radius %d m"
+              % (r["stop"], r["stop_id"], r["lat"], r["lon"], r["radius"]))
         if len(r["cands"]) > 1:
             print("Other stops also matched (the first is used):", r["cands"][1:])
-        vs, now = fetch(w["cat"]), time.time()
+        vs, now = fetch(r["cat"]), time.time()
         mine = [v for v in vs if v[0] == r["rid"] or v[1] in r["trips"]]
         print("Live feed works: %d vehicles in this category, %d on this route right now." % (len(vs), len(mine)))
         for v in mine:
@@ -124,6 +134,7 @@ def track(ws, minutes):
     if new:
         wr.writerow(["watch", "departed_at_myt", "vehicle", "ts"])
     state, end, cats = {}, time.time() + minutes * 60, {r["cat"] for r in rs}
+    last_beat, logged = 0, 0
     print("Tracking %d watch(es) for %d minutes" % (len(rs), minutes), flush=True)
     while time.time() < end:
         t0, feeds = time.time(), {}
@@ -133,13 +144,19 @@ def track(ws, minutes):
             except Exception as e:
                 print("feed error", c, e, flush=True)
         now = time.time()
+        beat = now - last_beat >= 600
+        if beat:
+            last_beat = now
+        near = {}
         for r in rs:
+            near[r["name"]] = []
             for rid, tid, vid, la, lo, ts in feeds.get(r["cat"], []):
                 if rid != r["rid"] and tid not in r["trips"]:
                     continue
                 if now - ts > 180:  # stale position
                     continue
                 d = dist(la, lo, r["lat"], r["lon"])
+                near[r["name"]].append(d)
                 st = state.setdefault((r["name"], vid), {"in": False, "last": 0})
                 if d <= r["radius"]:
                     st["in"] = True
@@ -149,6 +166,14 @@ def track(ws, minutes):
                         st["last"] = ts
                         wr.writerow([r["name"], datetime.fromtimestamp(ts, TZ).strftime("%Y-%m-%d %H:%M:%S"), vid, ts])
                         f.flush()
+                        logged += 1
+                        print("%s DEPARTURE logged: bus %s left %s" % (datetime.now(TZ).strftime("%H:%M"), vid, r["name"]), flush=True)
+        if beat:
+            for r in rs:
+                ds = near[r["name"]]
+                print("%s %s: %d bus(es) on route now, closest %s from the stop; %d departure(s) logged this run"
+                      % (datetime.now(TZ).strftime("%H:%M"), r["name"], len(ds),
+                         ("%d m" % min(ds)) if ds else "n/a", logged), flush=True)
         time.sleep(max(1, POLL - (time.time() - t0)))
     f.close()
 
