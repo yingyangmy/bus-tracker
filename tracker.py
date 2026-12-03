@@ -95,7 +95,8 @@ def resolve(w):
             "lon": float(s["stop_lon"]), "radius": float(w.get("radius", 60)),
             "cands": ["%s [%s]" % (x["stop_name"], x["stop_id"]) for x in cand], "n": len(stops),
             "fcats": cats, "digits": re.sub(r"\D", "", w["route"]),
-            "ids": ({rid.lower(), want, (hit[0].get("route_short_name") or "").lower()} - {""})}
+            "ids": ({rid.lower(), want, (hit[0].get("route_short_name") or "").lower()} - {""})
+                   | {str(x).lower() for x in w.get("route_ids", [])}}
 
 
 def similar(r, vs):
@@ -140,7 +141,16 @@ def check(ws):
             if not mine:
                 print("  No buses matched here. Zero is normal outside service hours (about 6 am to 11 pm).")
                 print("  Route ids in this feed that contain %r: %s" % (r["digits"], similar(r, vs)))
-                print("  Sample of route ids in this feed:", sorted({v[0] for v in vs})[:12])
+                cnt = {}
+                for v in vs:
+                    cnt[v[0]] = cnt.get(v[0], 0) + 1
+                print("  All route ids in this feed, with vehicle counts:",
+                      ", ".join("%s(%d)" % (k or "<blank>", n) for k, n in sorted(cnt.items())))
+                print("  Timetable route id is %s; sample trip ids from the timetable: %s" % (r["rid"], sorted(r["trips"])[:3]))
+                print("  Sample live (route id, trip id) pairs:", [(v[0], v[1]) for v in vs[:4]])
+            close = sorted((round(dist(v[3], v[4], r["lat"], r["lon"])), v[2], v[0], v[1]) for v in vs)
+            close = [x for x in close if x[0] <= 400]
+            print("  Vehicles within 400 m of the stop, any route (metres, bus id, route id, trip id): %s" % close)
 
 
 def track(ws, minutes):
