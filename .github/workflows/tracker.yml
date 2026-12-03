@@ -20,7 +20,7 @@ on:
         description: "Minutes to record (only used when mode is track)"
         default: "10"
       chain:
-        description: "Leave as false. The tracker sets this itself when it starts its next run."
+        description: "Tick this to keep the tracker running; it starts its next run when this one ends."
         type: boolean
         default: false
 
