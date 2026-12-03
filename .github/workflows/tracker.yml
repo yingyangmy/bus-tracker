@@ -2,8 +2,10 @@ name: Bus tracker
 
 on:
   schedule:
-    # GitHub uses UTC. Malaysia is UTC+8, so these start at about 06:03, 10:33, 15:03 and 19:33 MYT.
-    - cron: "3 22 * * *"
+    # GitHub uses UTC; Malaysia is UTC+8. These are only a safety net that (re)starts the chain:
+    # about 05:27, 05:57, 10:33, 15:03 and 19:33 Malaysia time.
+    - cron: "27 21 * * *"
+    - cron: "57 21 * * *"
     - cron: "33 2 * * *"
     - cron: "3 7 * * *"
     - cron: "33 11 * * *"
@@ -17,9 +19,14 @@ on:
       minutes:
         description: "Minutes to record (only used when mode is track)"
         default: "10"
+      chain:
+        description: "Leave as false. The tracker sets this itself when it starts its next run."
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   run:
@@ -59,3 +66,22 @@ jobs:
             git pull --rebase
             git push
           fi
+
+      # Start the next run straight away, so recording does not depend on GitHub's schedule timing.
+      # Skipped for manual tests, if you cancel the run, and overnight (00:00 to 06:00 Malaysia time) when no buses run.
+      - name: Start the next run
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event.inputs.chain == 'true') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          H=$(TZ=Asia/Kuala_Lumpur date +%-H)
+          M=$(TZ=Asia/Kuala_Lumpur date +%-M)
+          NOW=$((H * 60 + M))
+          if [ "$NOW" -lt 360 ]; then
+            echo "Overnight, no buses running. The morning schedule starts the next run."
+            exit 0
+          fi
+          MINS=$((1470 - NOW))            # minutes left until 00:30
+          if [ "$MINS" -gt 275 ]; then MINS=275; fi
+          echo "Starting the next run for $MINS minutes"
+          gh workflow run tracker.yml --ref "${{ github.ref_name }}" -f mode=track -f minutes="$MINS" -f chain=true
