@@ -88,10 +88,19 @@ def resolve(w):
         raise SystemExit("No stop matching %r on route %s. Stops on this route, as name [id]: %s"
                          % (w.get("stop_id") or w["stop"], w["route"], ["%s [%s]" % (s["stop_name"], s["stop_id"]) for s in stops]))
     s = cand[0]
-    return {"name": w.get("name") or "%s - %s" % (w["route"], s["stop_name"]), "cat": cat, "rid": rid,
+    near = sorted([(round(dist(float(x["stop_lat"]), float(x["stop_lon"]), float(s["stop_lat"]), float(s["stop_lon"]))),
+                    "%s [%s]" % (x["stop_name"], x["stop_id"])) for x in stops if x["stop_id"] != s["stop_id"]])
+    return {"near": [n for n in near if n[0] <= 250], "name": w.get("name") or "%s - %s" % (w["route"], s["stop_name"]), "cat": cat, "rid": rid,
             "trips": trips, "stop": s["stop_name"], "stop_id": s["stop_id"], "lat": float(s["stop_lat"]),
             "lon": float(s["stop_lon"]), "radius": float(w.get("radius", 60)),
-            "cands": ["%s [%s]" % (x["stop_name"], x["stop_id"]) for x in cand], "n": len(stops)}
+            "cands": ["%s [%s]" % (x["stop_name"], x["stop_id"]) for x in cand], "n": len(stops),
+            "fcats": cats, "digits": re.sub(r"\D", "", w["route"]),
+            "ids": ({rid.lower(), want, (hit[0].get("route_short_name") or "").lower()} - {""})}
+
+
+def similar(r, vs):
+    """Route ids in a live feed that contain the route's number, for troubleshooting."""
+    return sorted({v[0] for v in vs if r["digits"] and r["digits"] in v[0]})[:10]
 
 
 def fetch(cat):
@@ -115,14 +124,23 @@ def check(ws):
               % (r["stop"], r["stop_id"], r["lat"], r["lon"], r["radius"]))
         if len(r["cands"]) > 1:
             print("Other stops also matched (the first is used):", r["cands"][1:])
-        vs, now = fetch(r["cat"]), time.time()
-        mine = [v for v in vs if v[0] == r["rid"] or v[1] in r["trips"]]
-        print("Live feed works: %d vehicles in this category, %d on this route right now." % (len(vs), len(mine)))
-        for v in mine:
-            print("  bus %s is %d m from the stop (position is %d s old)" % (v[2], dist(v[3], v[4], r["lat"], r["lon"]), now - v[5]))
-        if not mine:
-            print("  No buses matched. Zero is normal outside service hours (about 6 am to 11 pm).")
-            print("  Route ids seen in the feed, for troubleshooting:", sorted({v[0] for v in vs})[:15])
+        for d, n in r["near"]:
+            print("  Other stop on this route %d m away: %s" % (d, n))
+        now = time.time()
+        for c in r["fcats"]:
+            try:
+                vs = fetch(c)
+            except Exception as e:
+                print("Live feed %s: ERROR %s" % (c, e))
+                continue
+            mine = [v for v in vs if v[0].lower() in r["ids"] or v[1] in r["trips"]]
+            print("Live feed %s: %d vehicles in total, %d on this route right now." % (c, len(vs), len(mine)))
+            for v in mine:
+                print("  bus %s is %d m from the stop (position is %d s old)" % (v[2], dist(v[3], v[4], r["lat"], r["lon"]), now - v[5]))
+            if not mine:
+                print("  No buses matched here. Zero is normal outside service hours (about 6 am to 11 pm).")
+                print("  Route ids in this feed that contain %r: %s" % (r["digits"], similar(r, vs)))
+                print("  Sample of route ids in this feed:", sorted({v[0] for v in vs})[:12])
 
 
 def track(ws, minutes):
@@ -133,7 +151,7 @@ def track(ws, minutes):
     wr = csv.writer(f)
     if new:
         wr.writerow(["watch", "departed_at_myt", "vehicle", "ts"])
-    state, end, cats = {}, time.time() + minutes * 60, {r["cat"] for r in rs}
+    state, end, cats = {}, time.time() + minutes * 60, {c for r in rs for c in r["fcats"]}
     last_beat, logged = 0, 0
     print("Tracking %d watch(es) for %d minutes" % (len(rs), minutes), flush=True)
     while time.time() < end:
@@ -150,8 +168,8 @@ def track(ws, minutes):
         near = {}
         for r in rs:
             near[r["name"]] = []
-            for rid, tid, vid, la, lo, ts in feeds.get(r["cat"], []):
-                if rid != r["rid"] and tid not in r["trips"]:
+            for rid, tid, vid, la, lo, ts in [v for c in r["fcats"] for v in feeds.get(c, [])]:
+                if rid.lower() not in r["ids"] and tid not in r["trips"]:
                     continue
                 if now - ts > 180:  # stale position
                     continue
@@ -171,9 +189,12 @@ def track(ws, minutes):
         if beat:
             for r in rs:
                 ds = near[r["name"]]
-                print("%s %s: %d bus(es) on route now, closest %s from the stop; %d departure(s) logged this run"
+                allv = [v for c in r["fcats"] for v in feeds.get(c, [])]
+                print("%s %s: %d bus(es) on route now, closest %s from the stop; %d departure(s) logged this run; "
+                      "%d vehicles in feed%s"
                       % (datetime.now(TZ).strftime("%H:%M"), r["name"], len(ds),
-                         ("%d m" % min(ds)) if ds else "n/a", logged), flush=True)
+                         ("%d m" % min(ds)) if ds else "n/a", logged, len(allv),
+                         "" if ds else "; similar route ids in feed: %s" % similar(r, allv)), flush=True)
         time.sleep(max(1, POLL - (time.time() - t0)))
     f.close()
 
