@@ -116,10 +116,27 @@ def fetch(cat):
     return out
 
 
+def svc_map(r):
+    return {t["trip_id"]: (t.get("service_id") or t["trip_id"].split("_")[0])
+            for t in rows(r["cat"], "trips.txt") if t["route_id"] == r["rid"]}
+
+
+def frequencies(r):
+    """Official time bands and gaps between buses, if the timetable file gives them (frequencies.txt)."""
+    svc, out = svc_map(r), {}
+    try:
+        for row in rows(r["cat"], "frequencies.txt"):
+            if row["trip_id"] in svc:
+                out.setdefault(svc[row["trip_id"]], set()).add(
+                    (row["start_time"][:5], row["end_time"][:5], round(int(row["headway_secs"]) / 60)))
+    except KeyError:  # the file is not in this timetable
+        return {}
+    return {k: sorted(v) for k, v in out.items()}
+
+
 def scheduled(r):
     """Official scheduled departure times at the watched stop, from Prasarana's timetable file."""
-    svc = {t["trip_id"]: (t.get("service_id") or t["trip_id"].split("_")[0])
-           for t in rows(r["cat"], "trips.txt") if t["route_id"] == r["rid"]}
+    svc = svc_map(r)
     best = {}
     for row in rows(r["cat"], "stop_times.txt"):
         tid = row["trip_id"]
@@ -131,6 +148,43 @@ def scheduled(r):
     for tid, (_, tm) in best.items():
         out.setdefault(svc[tid], []).append(tm)
     return {k: sorted(v) for k, v in out.items()}
+
+
+def fetch_raw(cat):
+    """Every vehicle in a live feed with all the names it might go by."""
+    fm = gtfs_realtime_pb2.FeedMessage()
+    fm.ParseFromString(get("%s/gtfs-realtime/vehicle-position/prasarana?category=%s" % (API, cat), 30))
+    out = []
+    for e in fm.entity:
+        if e.HasField("vehicle"):
+            v = e.vehicle
+            out.append({"names": [x for x in (e.id, v.vehicle.id, v.vehicle.label, v.vehicle.license_plate) if x],
+                        "route": v.trip.route_id, "trip": v.trip.trip_id,
+                        "lat": v.position.latitude, "lon": v.position.longitude, "ts": v.timestamp})
+    return out
+
+
+def find_vehicles(w, r):
+    """Look for specific buses (names from the bus kiosk) in the live feeds, whatever route they are on."""
+    terms = [str(x).lower() for x in w.get("find_vehicles", [])]
+    if not terms:
+        return
+    print("Looking for these buses in the live feeds, under any route:", terms)
+    for c in r["fcats"]:
+        try:
+            vs = fetch_raw(c)
+        except Exception as e:
+            print("Feed %s: ERROR %s" % (c, e))
+            continue
+        hits = [v for v in vs if any(t in n.lower() for n in v["names"] for t in terms)]
+        print("Feed %s: %d vehicles, %d match." % (c, len(vs), len(hits)))
+        for v in hits:
+            print("  %s | route id %r | trip id %r | %d m from the stop | position %d s old"
+                  % (" / ".join(v["names"]), v["route"], v["trip"],
+                     dist(v["lat"], v["lon"], r["lat"], r["lon"]), time.time() - v["ts"]))
+        if not hits:
+            names = sorted({n for v in vs for n in v["names"]})
+            print("  Not found. Names used in this feed: " + " ".join(names[:400]))
 
 
 def check(ws):
@@ -147,6 +201,11 @@ def check(ws):
         try:
             for k, v in sorted(scheduled(r).items()):
                 print("  Official schedule at this stop, service %s (%d departures): %s" % (k, len(v), " ".join(v)))
+            fr = frequencies(r)
+            for k, v in sorted(fr.items()):
+                print("  Official time bands, service %s: %s" % (k, "; ".join("%s to %s every %d min" % x for x in v)))
+            if not fr:
+                print("  This timetable file has no time bands (no frequencies.txt for this route).")
         except Exception as e:
             print("  Could not read the official schedule:", e)
         now = time.time()
@@ -173,6 +232,7 @@ def check(ws):
             close = sorted((round(dist(v[3], v[4], r["lat"], r["lon"])), v[2], v[0], v[1]) for v in vs)
             close = [x for x in close if x[0] <= 400]
             print("  Vehicles within 400 m of the stop, any route (metres, bus id, route id, trip id): %s" % close)
+        find_vehicles(w, r)
 
 
 def track(ws, minutes):

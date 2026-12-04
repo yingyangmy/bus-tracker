@@ -4,6 +4,12 @@
     "cat": "auto",
     "route": "T780",
     "stop": "PJ585 LRT Kelana Jaya",
-    "radius": 60
+    "radius": 60,
+    "find_vehicles": [
+      "RAPID591",
+      "10024835",
+      "RAPID583",
+      "10025203"
+    ]
   }
 ]
