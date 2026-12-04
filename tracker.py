@@ -116,6 +116,23 @@ def fetch(cat):
     return out
 
 
+def scheduled(r):
+    """Official scheduled departure times at the watched stop, from Prasarana's timetable file."""
+    svc = {t["trip_id"]: (t.get("service_id") or t["trip_id"].split("_")[0])
+           for t in rows(r["cat"], "trips.txt") if t["route_id"] == r["rid"]}
+    best = {}
+    for row in rows(r["cat"], "stop_times.txt"):
+        tid = row["trip_id"]
+        if tid in svc and row["stop_id"] == r["stop_id"]:
+            seq = int(row.get("stop_sequence") or 0)
+            if tid not in best or seq < best[tid][0]:  # a loop passes its start stop twice; keep the start
+                best[tid] = (seq, (row.get("departure_time") or row.get("arrival_time") or "")[:5])
+    out = {}
+    for tid, (_, tm) in best.items():
+        out.setdefault(svc[tid], []).append(tm)
+    return {k: sorted(v) for k, v in out.items()}
+
+
 def check(ws):
     for w in ws:
         r = resolve(w)
@@ -127,6 +144,11 @@ def check(ws):
             print("Other stops also matched (the first is used):", r["cands"][1:])
         for d, n in r["near"]:
             print("  Other stop on this route %d m away: %s" % (d, n))
+        try:
+            for k, v in sorted(scheduled(r).items()):
+                print("  Official schedule at this stop, service %s (%d departures): %s" % (k, len(v), " ".join(v)))
+        except Exception as e:
+            print("  Could not read the official schedule:", e)
         now = time.time()
         for c in r["fcats"]:
             try:
