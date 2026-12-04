@@ -187,6 +187,23 @@ def find_vehicles(w, r):
             print("  Not found. Names used in this feed: " + " ".join(names[:400]))
 
 
+EXTRA_FEEDS = ["rapid-bus-lrtfeeder", "rapid-bus-lrt", "rapid-bus-feeder"]  # not in the official documentation
+
+
+def probe_extra(r):
+    """Try feed names the documentation does not list, in case one carries this route."""
+    print("Trying live feed names that are not in the official documentation:")
+    for c in EXTRA_FEEDS:
+        try:
+            vs = fetch_raw(c)
+        except Exception as e:
+            print("  %s: not available (%s)" % (c, str(e)[:100]))
+            continue
+        mine = [v for v in vs if v["route"].lower() in r["ids"] or v["trip"] in r["trips"]]
+        print("  %s: %d vehicles, %d on this route. Route ids: %s"
+              % (c, len(vs), len(mine), sorted({v["route"] for v in vs})[:12]))
+
+
 def check(ws):
     for w in ws:
         r = resolve(w)
@@ -233,6 +250,7 @@ def check(ws):
             close = [x for x in close if x[0] <= 400]
             print("  Vehicles within 400 m of the stop, any route (metres, bus id, route id, trip id): %s" % close)
         find_vehicles(w, r)
+        probe_extra(r)
 
 
 def track(ws, minutes):
